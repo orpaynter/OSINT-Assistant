@@ -49,7 +49,7 @@ This project includes both a command-line interface and a full-featured web appl
 
 ## Usage
 
-> ⚠️ **Results can be simulated.** Without an API key, or when an API call fails, the tool can fill in made-up search results and analysis. These are placeholders, not real findings. Watch the terminal for messages about simulated data, and check every source before relying on a report. A missing credibility score is also filled in as 0.5, so a middle score may only mean "unknown".
+> ⚠️ **Results can be simulated.** When an API call fails, the tool can fill in made-up search results and analysis. These are placeholders, not real findings. Only the terminal reports this: **the web pages do not label simulated output**. Check every source before relying on a report. A missing credibility score is also filled in as 0.5, so a middle score may only mean "unknown".
 
 ### Command Line Interface
 
@@ -128,7 +128,7 @@ This tool uses the Perplexity AI API for enhanced intelligence gathering and ana
 2. Navigate to the API section to generate an API key
 3. Add the key to your `.env` file or use the `--api-key` command line argument
 
-Note: Without an API key, the tool runs on simulated data only. See the warning under [Usage](#usage).
+Note: An API key is required. Without one, searches return no results. With one, a failed API call can still produce simulated output; see the warning under [Usage](#usage).
 
 ## Data Models
 
