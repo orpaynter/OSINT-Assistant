@@ -4,7 +4,16 @@ echo Starting OSINT Assistant setup...
 REM Check if Python is installed
 python --version >nul 2>&1
 if %ERRORLEVEL% NEQ 0 (
-    echo Python is required but not installed. Please install Python 3.8+ and try again.
+    echo Python is required but not installed. Please install Python 3.11+ and try again.
+    pause
+    exit /b 1
+)
+
+REM Check that Python is new enough
+python -c "import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)"
+if %ERRORLEVEL% NEQ 0 (
+    echo Python 3.11 or newer is required. Your version is:
+    python --version
     pause
     exit /b 1
 )

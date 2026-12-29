@@ -37,6 +37,8 @@ class ContentAnalysis(BaseModel):
     sentiment: str
     timestamps: Dict[str, str]
     connections: List[Dict[str, str]]
+    simulated: bool = False  # True when the analysis was made up, not produced by the AI service
+    placeholder_fields: List[str] = Field(default_factory=list)  # Fields filled with defaults
 
 class SearchResult(BaseModel):
     title: str
@@ -44,6 +46,7 @@ class SearchResult(BaseModel):
     snippet: str
     source_type: str
     timestamp: str
+    simulated: bool = False  # True when the result was made up, not found by a search
 
 class OSINTReport(BaseModel):
     collected_data: List[SearchResult]
@@ -273,6 +276,21 @@ Steps:
         
         return search_results
         
+    @staticmethod
+    def _label_results(results: List[Dict], simulated: bool) -> List[Dict]:
+        """Record whether results are simulated, ignoring any label the AI service sent."""
+        for result in results:
+            if isinstance(result, dict):
+                result["simulated"] = simulated
+        return results
+
+    @property
+    def contains_simulated_data(self) -> bool:
+        """Whether any collected result or analysis was made up."""
+        return any(item.get("simulated") for item in self.collected_data) or any(
+            analysis.get("simulated") for analysis in self.analysis_results.values()
+        )
+
     def _perform_search(self, query: str, num_results: int) -> List[Dict]:
         """Perform a single search with AI API."""
         system_prompt = f"""
@@ -322,15 +340,15 @@ Search for timely, factual information from credible sources. Focus on recent co
             
             if isinstance(json_content, list):
                 self.console.print(f"[green]Successfully retrieved {len(json_content)} results from AI[/green]")
-                return json_content
+                return self._label_results(json_content, simulated=False)
             elif isinstance(json_content, dict):
                 # Try to get a list from a field in the dictionary if available
                 for field in ["results", "data", "items", "content"]:
                     if field in json_content and isinstance(json_content[field], list):
-                        return json_content[field]
+                        return self._label_results(json_content[field], simulated=False)
                 # Fall back to wrapping the dict in a list
                 self.console.print("[green]Successfully retrieved 1 result after JSON extraction[/green]")
-                return [json_content]
+                return self._label_results([json_content], simulated=False)
             else:
                 self.console.print("[yellow]Could not parse API response as JSON. Trying alternate approach.[/yellow]")
                 return self._fallback_search(query, num_results)
@@ -374,7 +392,7 @@ Provide only a JSON object with these fields:
                     
             if results:
                 self.console.print(f"[green]Retrieved {len(results)} results using fallback approach[/green]")
-                return results
+                return self._label_results(results, simulated=False)
                 
             # If still no results, fall back to simulated data
             self.console.print("[yellow]No results from AI. Using simulated data.[/yellow]")
@@ -427,6 +445,12 @@ Return ONLY valid JSON with no additional text or explanation.
             else:
                 self.console.print("[yellow]No response from AI. Using fallback analysis[/yellow]")
         
+        # An analysis of a made-up source is made up too, even if the AI service answered
+        source_simulated = any(
+            item.get("url") == url and item.get("simulated") for item in self.collected_data
+        )
+        simulated = not ai_analysis or source_simulated
+
         # If no AI analysis, use simulated analysis
         if not ai_analysis:
             self.console.print("[yellow]Using simulated content analysis[/yellow]")
@@ -435,6 +459,7 @@ Return ONLY valid JSON with no additional text or explanation.
         
         # Validate and normalize analysis data
         normalized_analysis = self._normalize_analysis_data(ai_analysis)
+        normalized_analysis["simulated"] = simulated
             
         # Convert to Pydantic model and store
         try:
@@ -460,6 +485,7 @@ Return ONLY valid JSON with no additional text or explanation.
     def _normalize_analysis_data(self, analysis: Dict[str, Any]) -> Dict[str, Any]:
         """Normalize analysis data to ensure it conforms to the ContentAnalysis model"""
         fixed = analysis.copy()
+        placeholder_fields = []
         
         # Use urlparse to get domain if needed
         if "domain" not in fixed or not isinstance(fixed["domain"], str):
@@ -471,23 +497,31 @@ Return ONLY valid JSON with no additional text or explanation.
         # Normalize credibility_score to a float between 0 and 1
         if "credibility_score" not in fixed or not isinstance(fixed["credibility_score"], (int, float)):
             fixed["credibility_score"] = 0.5
+            placeholder_fields.append("credibility_score")
         else:
             fixed["credibility_score"] = max(0.0, min(1.0, float(fixed["credibility_score"])))
             
         # Ensure key_entities is a list of strings
         if "key_entities" not in fixed or not isinstance(fixed["key_entities"], list):
             fixed["key_entities"] = ["Unknown Entity"]
+            placeholder_fields.append("key_entities")
         
         # Normalize sentiment to one of the valid values
         valid_sentiments = ["positive", "negative", "neutral"]
         if "sentiment" not in fixed or fixed["sentiment"] not in valid_sentiments:
             fixed["sentiment"] = "neutral"
+            placeholder_fields.append("sentiment")
             
         # Normalize timestamps to the required format
         fixed["timestamps"] = self._normalize_timestamps(fixed.get("timestamps", {}))
             
         # Normalize connections to the required format
-        fixed["connections"] = self._normalize_connections(fixed.get("connections", []))
+        original_connections = fixed.get("connections", [])
+        fixed["connections"] = self._normalize_connections(original_connections)
+        if not self._connections_complete(original_connections):
+            placeholder_fields.append("connections")
+
+        fixed["placeholder_fields"] = placeholder_fields
             
         return fixed
     
@@ -505,6 +539,15 @@ Return ONLY valid JSON with no additional text or explanation.
                 
         return normalized
     
+    @staticmethod
+    def _connections_complete(connections: Any) -> bool:
+        """Whether every connection came with all the fields it needs."""
+        return isinstance(connections, list) and bool(connections) and all(
+            isinstance(conn, dict)
+            and all(isinstance(conn.get(key), str) for key in ("from", "to", "relationship"))
+            for conn in connections
+        )
+
     def _normalize_connections(self, connections: Union[List[Dict[str, str]], None]) -> List[Dict[str, str]]:
         """Normalize connections to ensure they are in the correct format"""
         if not connections or not isinstance(connections, list):
@@ -745,7 +788,8 @@ Format your response in a structured way with clear section headings.
                 "url": f"https://{domain}/analysis/{query.lower().replace(' ', '-')}-part-{i+1}",
                 "snippet": f"This {source_type.lower()} provides insight {i+1} about {query}, revealing important details and context...",
                 "source_type": source_type,
-                "timestamp": datetime.now().strftime("%Y-%m-%d")
+                "timestamp": datetime.now().strftime("%Y-%m-%d"),
+                "simulated": True
             }
             simulated_results.append(result)
             
