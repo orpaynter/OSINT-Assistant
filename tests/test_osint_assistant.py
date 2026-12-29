@@ -2,9 +2,12 @@
 
 The AI service is replaced by small canned replies; no API key or network is used.
 """
+import io
 import json
 import unittest
 from unittest import mock
+
+from rich.console import Console
 
 import osint_web_app
 from osint_assistant import OSINTAssistant
@@ -94,6 +97,54 @@ class LabelTests(unittest.TestCase):
             assistant = OSINTAssistant()
             self.assertEqual(assistant.search_web("topic", 3), [])
         self.assertFalse(assistant.contains_simulated_data)
+
+
+class ReportTests(unittest.TestCase):
+    def report(self, assistant):
+        assistant.console = Console(record=True, width=200, file=io.StringIO())
+        with mock.patch.object(assistant, "ask_ai", return_value="AI insight") as ask_ai:
+            assistant.generate_report()
+        return assistant.console.export_text(), ask_ai
+
+    def assert_no_sample_values(self, text):
+        for sample in ("Organization X", "Technology Y", "Dataset A", "Policy D", "Entity A"):
+            self.assertNotIn(sample, text)
+
+    def test_report_uses_the_real_analysis(self):
+        second = {**REAL_RESULT, "url": "https://other.test/analysis/b"}
+        with service([REAL_RESULT, second], REAL_ANALYSIS):
+            text, ask_ai = self.report(run(2))
+        self.assertIn("Acme found in 2 sources", text)
+        self.assertEqual(text.count("Key Findings:"), 1)
+        self.assertIn("0.90", text)
+        self.assertNotIn("Warning", text)
+        self.assert_no_sample_values(text)
+        self.assertIn('"query": "topic"', ask_ai.call_args.args[0])
+
+    def test_simulated_data_is_left_out_of_findings(self):
+        with service():
+            text, ask_ai = self.report(run(2))
+        self.assertIn("Warning: some of this data was made up", text)
+        self.assertIn("(simulated)", text)
+        self.assertIn("Unknown", text)
+        self.assertIn("No entities found by a real analysis.", text)
+        self.assertIn("No insights", text)
+        self.assert_no_sample_values(text)
+        ask_ai.assert_not_called()
+
+    def test_filled_in_fields_are_left_out(self):
+        with service([REAL_RESULT], {"domain": "real.test"}):
+            text, _ = self.report(run())
+        self.assertIn("Unknown", text)
+        self.assertNotIn("Unknown Entity", text)
+
+    def test_report_without_api_key(self):
+        with mock.patch.dict("os.environ", {"PERPLEXITY_API_KEY": ""}):
+            assistant = OSINTAssistant()
+        assistant.search_web("topic", 1)
+        text, _ = self.report(assistant)
+        self.assertIn("No insights", text)
+        self.assert_no_sample_values(text)
 
 
 class WebTests(unittest.TestCase):
