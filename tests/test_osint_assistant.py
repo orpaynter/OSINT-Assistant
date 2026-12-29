@@ -78,6 +78,17 @@ class LabelTests(unittest.TestCase):
             ["credibility_score", "key_entities", "sentiment", "connections"],
         )
 
+    def test_missing_domain_comes_from_the_url(self):
+        second = {**REAL_RESULT, "url": "https://other.test/b"}
+        analysis = {key: value for key, value in REAL_ANALYSIS.items() if key != "domain"}
+        with service([REAL_RESULT, second], analysis):
+            assistant = run(2)
+        self.assertEqual(assistant.analysis_results[second["url"]]["domain"], "other.test")
+
+    def test_guessed_domain_is_recorded(self):
+        fixed = OSINTAssistant(api_key="test-key")._normalize_analysis_data({})
+        self.assertIn("domain", fixed["placeholder_fields"])
+
     def test_no_api_key_returns_nothing(self):
         with mock.patch.dict("os.environ", {"PERPLEXITY_API_KEY": ""}):
             assistant = OSINTAssistant()
@@ -109,6 +120,8 @@ class WebTests(unittest.TestCase):
         with service([REAL_RESULT]):
             listing, detail = self.pages()
         self.assertIn('<span class="simulated-badge">Simulated analysis</span>', listing)
+        self.assertIn("Some of the analysis is not real.", listing)
+        self.assertNotIn("Some of these results are not real.", listing)
         self.assertIn("Simulated analysis.", detail)
 
     def test_incomplete_analysis_is_marked(self):

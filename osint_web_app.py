@@ -722,9 +722,15 @@ APP_HTML = """
         {% if results %}
         {% if results.contains_simulated_data %}
         <div class="simulated-notice mt-8" role="alert">
+            {% if results.collected_data | selectattr('simulated') | list %}
             <strong>Some of these results are not real.</strong>
             The AI service did not return usable data, so the items marked "Simulated" were made up
             as placeholders. Do not use them as findings.
+            {% else %}
+            <strong>Some of the analysis is not real.</strong>
+            The search worked, but the AI service could not analyze the items marked "Simulated analysis".
+            Their credibility, sentiment, dates, entities and connections were made up.
+            {% endif %}
         </div>
         {% endif %}
         <div class="mt-8 grid grid-cols-1 lg:grid-cols-3 gap-6">

@@ -457,6 +457,10 @@ Return ONLY valid JSON with no additional text or explanation.
             domain = urlparse(url).netloc
             ai_analysis = self._generate_simulated_analysis(url, domain)
         
+        # The URL is known, so take a missing domain from it rather than guessing
+        if not isinstance(ai_analysis.get("domain"), str):
+            ai_analysis["domain"] = urlparse(url).netloc
+
         # Validate and normalize analysis data
         normalized_analysis = self._normalize_analysis_data(ai_analysis)
         normalized_analysis["simulated"] = simulated
@@ -493,6 +497,7 @@ Return ONLY valid JSON with no additional text or explanation.
                 fixed["domain"] = urlparse(next(iter(self.collected_data), {}).get("url", "unknown.com")).netloc
             else:
                 fixed["domain"] = "unknown.com"
+            placeholder_fields.append("domain")
             
         # Normalize credibility_score to a float between 0 and 1
         if "credibility_score" not in fixed or not isinstance(fixed["credibility_score"], (int, float)):
