@@ -121,6 +121,13 @@ class ReportTests(unittest.TestCase):
         self.assert_no_sample_values(text)
         self.assertIn('"query": "topic"', ask_ai.call_args.args[0])
 
+    def test_repeated_page_counts_as_one_source(self):
+        with service([REAL_RESULT, REAL_RESULT], REAL_ANALYSIS):
+            text, ask_ai = self.report(run(2))
+        self.assertIn("Acme found in 1 source", text)
+        self.assertNotIn("2 sources", text)
+        self.assertIn('"sources": 1', ask_ai.call_args.args[0])
+
     def test_simulated_data_is_left_out_of_findings(self):
         with service():
             text, ask_ai = self.report(run(2))

@@ -665,8 +665,9 @@ Return ONLY valid JSON with no additional text or explanation.
         """Count and display the entities that real analyses found, once per source"""
         self.console.print("\n[bold blue]Key Findings:[/bold blue]")
         entity_counts = {}
-        for item in self.collected_data:
-            for entity in set(self._real_value(item["url"], "key_entities") or []):
+        # A page listed twice is still one source
+        for url in {item["url"] for item in self.collected_data}:
+            for entity in set(self._real_value(url, "key_entities") or []):
                 entity_counts[entity] = entity_counts.get(entity, 0) + 1
         
         if not entity_counts:
@@ -707,8 +708,11 @@ Format your response in a structured way with clear section headings.
     
     def _prepare_data_summary(self, entity_counts: Dict[str, int]) -> Dict[str, Any]:
         """Prepare data summary for AI insights generation"""
-        real_items = [item for item in self.collected_data if not item.get("simulated")]
-        sentiments = [self._real_value(item["url"], "sentiment") for item in real_items]
+        # Keep search order, and count a page listed twice as one source
+        real_urls = list(dict.fromkeys(
+            item["url"] for item in self.collected_data if not item.get("simulated")
+        ))
+        sentiments = [self._real_value(url, "sentiment") for url in real_urls]
         
         # Get top entities
         top_entities = [e for e, _ in sorted(entity_counts.items(), key=lambda x: x[1], reverse=True)[:5]]
@@ -719,10 +723,10 @@ Format your response in a structured way with clear section headings.
         # Prepare complete data summary
         return {
             "query": self.query,
-            "sources": len(real_items),
+            "sources": len(real_urls),
             "top_entities": top_entities,
             "timespan": timespan,
-            "domains": [urlparse(item["url"]).netloc for item in real_items],
+            "domains": [urlparse(url).netloc for url in real_urls],
             "sentiments": [sentiment for sentiment in sentiments if sentiment]
         }
     
