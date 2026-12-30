@@ -1,6 +1,6 @@
 # OSINT Assistant
 
-Organizations can no longer manually keep pace with the volume of public information tied to fraud, vendor risk, and threat exposure — that gap is real and growing. OSINT-Assistant is an open-source, evidence-governed framework built to address it: automated web search, entity and pattern analysis, and an auditable trail of how conclusions were reached, powered by Perplexity Sonar.
+Organizations can no longer manually keep pace with the volume of public information tied to fraud, vendor risk, and threat exposure — that gap is real and growing. OSINT-Assistant is an open-source project working to address it with automated web search plus entity and pattern analysis, powered by Perplexity Sonar. A verifiable record of how each conclusion was reached is a goal, not a finished feature.
 
 This is an early-stage, actively developed project. It is not yet a proven, production-hardened solution - contributions, testing, and real-world pilots are what will get it there.
 
@@ -20,9 +20,9 @@ This project includes both a command-line interface and a full-featured web appl
 
 ### Prerequisites
 
-- Python 3.8+
+- Python 3.11+
 - pip package manager
-- Node.js 14+ and npm (for web application)
+- Node.js 14+ and npm (optional, only to build the React client, which the web application does not currently use)
 
 ### Setup
 
@@ -48,6 +48,8 @@ This project includes both a command-line interface and a full-featured web appl
    ```
 
 ## Usage
+
+> ⚠️ **Results can be simulated.** When an API call fails, the tool can fill in made-up search results and analysis. These are placeholders, not real findings. Only the terminal reports this: **the web pages do not label simulated output**. Check every source before relying on a report. A missing credibility score is also filled in as 0.5, so a middle score may only mean "unknown".
 
 ### Command Line Interface
 
@@ -78,8 +80,10 @@ run_windows.bat
 The web application will automatically:
 1. Install required dependencies
 2. Set up the environment file if not present
-3. Build the React frontend if needed
+3. Build the React client if `client/build` is missing
 4. Start the Flask server
+
+The pages you see are served directly by `osint_web_app.py`. The React client in `client/` is built but not currently used.
 
 On Windows, the script will automatically open your browser to http://localhost:5000.
 On Linux/Mac, you'll need to open your browser and navigate to http://localhost:5000 manually.
@@ -124,7 +128,7 @@ This tool uses the Perplexity AI API for enhanced intelligence gathering and ana
 2. Navigate to the API section to generate an API key
 3. Add the key to your `.env` file or use the `--api-key` command line argument
 
-Note: The tool will still function without an API key, but will fall back to simulated data rather than real AI-powered analysis.
+Note: An API key is required. Without one, searches return no results. With one, a failed API call can still produce simulated output; see the warning under [Usage](#usage).
 
 ## Data Models
 
@@ -200,7 +204,7 @@ There are several ways to fix this issue:
 5. **Multiple Python installations**:
    If you have multiple Python versions, specify the version:
    ```
-   py -3.9 -m pip install python-dotenv
+   py -3.11 -m pip install python-dotenv
    ```
 
 #### Browser Not Opening Automatically
