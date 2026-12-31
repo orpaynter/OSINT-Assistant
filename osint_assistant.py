@@ -7,6 +7,7 @@ from datetime import datetime, timedelta
 from typing import List, Dict, Any, Optional, Union, Tuple
 from urllib.parse import urlparse
 from rich.console import Console
+from rich.markup import escape
 from rich.table import Table
 from pydantic import BaseModel, Field
 from openai import OpenAI
@@ -37,6 +38,8 @@ class ContentAnalysis(BaseModel):
     sentiment: str
     timestamps: Dict[str, str]
     connections: List[Dict[str, str]]
+    simulated: bool = False  # True when the analysis was made up, not produced by the AI service
+    placeholder_fields: List[str] = Field(default_factory=list)  # Fields filled with defaults
 
 class SearchResult(BaseModel):
     title: str
@@ -44,6 +47,7 @@ class SearchResult(BaseModel):
     snippet: str
     source_type: str
     timestamp: str
+    simulated: bool = False  # True when the result was made up, not found by a search
 
 class OSINTReport(BaseModel):
     collected_data: List[SearchResult]
@@ -164,6 +168,7 @@ class OSINTAssistant:
             
         # Initialize API client
         self.api_client = ApiClient(api_key) if api_key else None
+        self.query = ""
         if not api_key:
             self.console.print("[yellow]No API key provided. AI capabilities will be disabled.[/yellow]")
     
@@ -203,6 +208,7 @@ Steps:
     def search_web(self, query: str, num_results: int = 10) -> List[SearchResult]:
         """Search the web for information related to a specific query, enhanced with AI."""
         self.console.print(f"[bold blue]Searching for:[/bold blue] {query}")
+        self.query = query
         
         # Check if we have AI capabilities
         if not self.api_client:
@@ -273,6 +279,21 @@ Steps:
         
         return search_results
         
+    @staticmethod
+    def _label_results(results: List[Dict], simulated: bool) -> List[Dict]:
+        """Record whether results are simulated, ignoring any label the AI service sent."""
+        for result in results:
+            if isinstance(result, dict):
+                result["simulated"] = simulated
+        return results
+
+    @property
+    def contains_simulated_data(self) -> bool:
+        """Whether any collected result or analysis was made up."""
+        return any(item.get("simulated") for item in self.collected_data) or any(
+            analysis.get("simulated") for analysis in self.analysis_results.values()
+        )
+
     def _perform_search(self, query: str, num_results: int) -> List[Dict]:
         """Perform a single search with AI API."""
         system_prompt = f"""
@@ -322,15 +343,15 @@ Search for timely, factual information from credible sources. Focus on recent co
             
             if isinstance(json_content, list):
                 self.console.print(f"[green]Successfully retrieved {len(json_content)} results from AI[/green]")
-                return json_content
+                return self._label_results(json_content, simulated=False)
             elif isinstance(json_content, dict):
                 # Try to get a list from a field in the dictionary if available
                 for field in ["results", "data", "items", "content"]:
                     if field in json_content and isinstance(json_content[field], list):
-                        return json_content[field]
+                        return self._label_results(json_content[field], simulated=False)
                 # Fall back to wrapping the dict in a list
                 self.console.print("[green]Successfully retrieved 1 result after JSON extraction[/green]")
-                return [json_content]
+                return self._label_results([json_content], simulated=False)
             else:
                 self.console.print("[yellow]Could not parse API response as JSON. Trying alternate approach.[/yellow]")
                 return self._fallback_search(query, num_results)
@@ -374,7 +395,7 @@ Provide only a JSON object with these fields:
                     
             if results:
                 self.console.print(f"[green]Retrieved {len(results)} results using fallback approach[/green]")
-                return results
+                return self._label_results(results, simulated=False)
                 
             # If still no results, fall back to simulated data
             self.console.print("[yellow]No results from AI. Using simulated data.[/yellow]")
@@ -427,14 +448,25 @@ Return ONLY valid JSON with no additional text or explanation.
             else:
                 self.console.print("[yellow]No response from AI. Using fallback analysis[/yellow]")
         
+        # An analysis of a made-up source is made up too, even if the AI service answered
+        source_simulated = any(
+            item.get("url") == url and item.get("simulated") for item in self.collected_data
+        )
+        simulated = not ai_analysis or source_simulated
+
         # If no AI analysis, use simulated analysis
         if not ai_analysis:
             self.console.print("[yellow]Using simulated content analysis[/yellow]")
             domain = urlparse(url).netloc
             ai_analysis = self._generate_simulated_analysis(url, domain)
         
+        # The URL is known, so take a missing domain from it rather than guessing
+        if not isinstance(ai_analysis.get("domain"), str):
+            ai_analysis["domain"] = urlparse(url).netloc
+
         # Validate and normalize analysis data
         normalized_analysis = self._normalize_analysis_data(ai_analysis)
+        normalized_analysis["simulated"] = simulated
             
         # Convert to Pydantic model and store
         try:
@@ -460,6 +492,7 @@ Return ONLY valid JSON with no additional text or explanation.
     def _normalize_analysis_data(self, analysis: Dict[str, Any]) -> Dict[str, Any]:
         """Normalize analysis data to ensure it conforms to the ContentAnalysis model"""
         fixed = analysis.copy()
+        placeholder_fields = []
         
         # Use urlparse to get domain if needed
         if "domain" not in fixed or not isinstance(fixed["domain"], str):
@@ -467,27 +500,36 @@ Return ONLY valid JSON with no additional text or explanation.
                 fixed["domain"] = urlparse(next(iter(self.collected_data), {}).get("url", "unknown.com")).netloc
             else:
                 fixed["domain"] = "unknown.com"
+            placeholder_fields.append("domain")
             
         # Normalize credibility_score to a float between 0 and 1
         if "credibility_score" not in fixed or not isinstance(fixed["credibility_score"], (int, float)):
             fixed["credibility_score"] = 0.5
+            placeholder_fields.append("credibility_score")
         else:
             fixed["credibility_score"] = max(0.0, min(1.0, float(fixed["credibility_score"])))
             
         # Ensure key_entities is a list of strings
         if "key_entities" not in fixed or not isinstance(fixed["key_entities"], list):
             fixed["key_entities"] = ["Unknown Entity"]
+            placeholder_fields.append("key_entities")
         
         # Normalize sentiment to one of the valid values
         valid_sentiments = ["positive", "negative", "neutral"]
         if "sentiment" not in fixed or fixed["sentiment"] not in valid_sentiments:
             fixed["sentiment"] = "neutral"
+            placeholder_fields.append("sentiment")
             
         # Normalize timestamps to the required format
         fixed["timestamps"] = self._normalize_timestamps(fixed.get("timestamps", {}))
             
         # Normalize connections to the required format
-        fixed["connections"] = self._normalize_connections(fixed.get("connections", []))
+        original_connections = fixed.get("connections", [])
+        fixed["connections"] = self._normalize_connections(original_connections)
+        if not self._connections_complete(original_connections):
+            placeholder_fields.append("connections")
+
+        fixed["placeholder_fields"] = placeholder_fields
             
         return fixed
     
@@ -505,6 +547,15 @@ Return ONLY valid JSON with no additional text or explanation.
                 
         return normalized
     
+    @staticmethod
+    def _connections_complete(connections: Any) -> bool:
+        """Whether every connection came with all the fields it needs."""
+        return isinstance(connections, list) and bool(connections) and all(
+            isinstance(conn, dict)
+            and all(isinstance(conn.get(key), str) for key in ("from", "to", "relationship"))
+            for conn in connections
+        )
+
     def _normalize_connections(self, connections: Union[List[Dict[str, str]], None]) -> List[Dict[str, str]]:
         """Normalize connections to ensure they are in the correct format"""
         if not connections or not isinstance(connections, list):
@@ -568,18 +619,30 @@ Return ONLY valid JSON with no additional text or explanation.
     def generate_report(self) -> None:
         """Generate a comprehensive report from the collected data."""
         self.console.print("\n[bold yellow]===== OSINT ANALYSIS REPORT =====[/bold yellow]")
+        if self.contains_simulated_data:
+            self.console.print(
+                "[bold red]Warning: some of this data was made up because the AI service failed. "
+                "It is left out of the findings below.[/bold red]"
+            )
         
         # Summary table
         self._generate_summary_table()
         
         # Key findings
-        self._generate_key_findings()
+        entity_counts = self._generate_key_findings()
         
-        # Generate insights using AI or fallback
-        self._generate_insights()
+        # Generate insights using AI
+        self._generate_insights(entity_counts)
         
         # Export options
         self._show_export_options()
+
+    def _real_value(self, url: str, field: str) -> Any:
+        """Return an analysis field the AI service provided, or None if missing or made up."""
+        analysis = self.analysis_results.get(url)
+        if not analysis or analysis.get("simulated") or field in analysis.get("placeholder_fields", []):
+            return None
+        return analysis.get(field)
 
     def _generate_summary_table(self) -> None:
         """Generate and display the summary table"""
@@ -590,42 +653,37 @@ Return ONLY valid JSON with no additional text or explanation.
         
         for item in self.collected_data:
             domain = urlparse(item["url"]).netloc
-            credibility = self._calculate_credibility(domain)
-            table.add_row(domain, item["source_type"], f"{credibility:.2f}")
+            source_type = item["source_type"]
+            if item.get("simulated"):
+                source_type += " (simulated)"
+            credibility = self._real_value(item["url"], "credibility_score")
+            table.add_row(domain, source_type, "Unknown" if credibility is None else f"{credibility:.2f}")
         
         self.console.print(table)
     
     def _generate_key_findings(self) -> Dict[str, int]:
-        """Generate and display key findings"""
+        """Count and display the entities that real analyses found, once per source"""
         self.console.print("\n[bold blue]Key Findings:[/bold blue]")
-        all_entities = []
-        for item in self.collected_data:
-            entities = self._extract_entities(item["url"])
-            all_entities.extend(entities)
-        
-        # Find most frequent entities
         entity_counts = {}
-        for entity in all_entities:
-            entity_counts[entity] = entity_counts.get(entity, 0) + 1
+        # A page listed twice is still one source
+        for url in {item["url"] for item in self.collected_data}:
+            for entity in set(self._real_value(url, "key_entities") or []):
+                entity_counts[entity] = entity_counts.get(entity, 0) + 1
         
-        for entity, count in sorted(entity_counts.items(), key=lambda x: x[1], reverse=True):
-            self.console.print(f"- [bold]{entity}[/bold] mentioned {count} times")
+        if not entity_counts:
+            self.console.print("No entities found by a real analysis.")
+        for entity, count in sorted(entity_counts.items(), key=lambda x: (-x[1], x[0])):
+            sources = "source" if count == 1 else "sources"
+            self.console.print(f"- [bold]{escape(entity)}[/bold] found in {count} {sources}")
             
         return entity_counts
     
-    def _generate_insights(self) -> None:
-        """Generate and display insights"""
-        if not self.api_client:
-            # Fallback recommendations when AI is not available
-            self.console.print("\n[bold blue]Recommendations:[/bold blue]")
-            self.console.print("- Further investigate connections between Entity A and Entity C")
-            self.console.print("- Monitor developments in Technology Y over the next 30 days")
-            self.console.print("- Cross-reference findings with Dataset A for validation")
-            return
-            
-        # Use AI to generate insights
-        entity_counts = self._generate_key_findings()
+    def _generate_insights(self, entity_counts: Dict[str, int]) -> None:
+        """Generate and display insights, using only real data"""
         data_summary = self._prepare_data_summary(entity_counts)
+        if not self.api_client or not data_summary["sources"]:
+            self.console.print("\nNo insights: they need an API key and at least one real search result.")
+            return
         
         system_prompt = """
 You are an OSINT analyst tasked with generating insights from collected intelligence data.
@@ -646,21 +704,16 @@ Format your response in a structured way with clear section headings.
             self.console.print("\n[bold blue]AI-Generated Insights:[/bold blue]")
             self.console.print(ai_insights)
         else:
-            # Fallback recommendations if AI insights not available
-            self.console.print("\n[bold blue]Recommendations:[/bold blue]")
-            self.console.print("- Further investigate connections between entities")
-            self.console.print("- Monitor developments over the next 30 days")
-            self.console.print("- Cross-reference findings with additional sources for validation")
+            self.console.print("\nNo insights: the AI service did not respond.")
     
     def _prepare_data_summary(self, entity_counts: Dict[str, int]) -> Dict[str, Any]:
         """Prepare data summary for AI insights generation"""
-        # Extract query info from first item's URL
-        query_info = "N/A"
-        if self.collected_data and len(self.collected_data) > 0:
-            url = self.collected_data[0]["url"]
-            query_parts = url.split('/')[-1].replace('-', ' ').replace('_', ' ')
-            query_info = query_parts
-            
+        # Keep search order, and count a page listed twice as one source
+        real_urls = list(dict.fromkeys(
+            item["url"] for item in self.collected_data if not item.get("simulated")
+        ))
+        sentiments = [self._real_value(url, "sentiment") for url in real_urls]
+        
         # Get top entities
         top_entities = [e for e, _ in sorted(entity_counts.items(), key=lambda x: x[1], reverse=True)[:5]]
         
@@ -669,22 +722,22 @@ Format your response in a structured way with clear section headings.
         
         # Prepare complete data summary
         return {
-            "query": query_info,
-            "sources": len(self.collected_data),
+            "query": self.query,
+            "sources": len(real_urls),
             "top_entities": top_entities,
             "timespan": timespan,
-            "domains": [urlparse(item["url"]).netloc for item in self.collected_data],
-            "sentiments": [self.analysis_results[item["url"]]["sentiment"] 
-                          for item in self.collected_data 
-                          if item["url"] in self.analysis_results]
+            "domains": [urlparse(url).netloc for url in real_urls],
+            "sentiments": [sentiment for sentiment in sentiments if sentiment]
         }
     
     def _calculate_timespan(self) -> str:
         """Calculate the timespan of data from timestamps"""
-        timespan = "Recent"
+        timespan = "Unknown"
         dates = []
         
-        for url, analysis in self.analysis_results.items():
+        for analysis in self.analysis_results.values():
+            if analysis.get("simulated"):
+                continue
             if "timestamps" in analysis and "published" in analysis["timestamps"]:
                 pub_date = analysis["timestamps"]["published"]
                 if pub_date and pub_date != "N/A":
@@ -745,7 +798,8 @@ Format your response in a structured way with clear section headings.
                 "url": f"https://{domain}/analysis/{query.lower().replace(' ', '-')}-part-{i+1}",
                 "snippet": f"This {source_type.lower()} provides insight {i+1} about {query}, revealing important details and context...",
                 "source_type": source_type,
-                "timestamp": datetime.now().strftime("%Y-%m-%d")
+                "timestamp": datetime.now().strftime("%Y-%m-%d"),
+                "simulated": True
             }
             simulated_results.append(result)
             

@@ -49,7 +49,7 @@ This project includes both a command-line interface and a full-featured web appl
 
 ## Usage
 
-> ⚠️ **Results can be simulated.** When an API call fails, the tool can fill in made-up search results and analysis. These are placeholders, not real findings. Only the terminal reports this: **the web pages do not label simulated output**. Check every source before relying on a report. A missing credibility score is also filled in as 0.5, so a middle score may only mean "unknown".
+> ⚠️ **Results can be simulated.** When an API call fails, the tool can fill in made-up search results and analysis. These are placeholders, not real findings. They are marked as simulated on the web pages, in the command-line report, and by the `simulated` field in JSON output. If the AI service leaves out part of an analysis, the gaps are filled with placeholders, listed in `placeholder_fields` and flagged on the web page. Missing dates show as "N/A". Check every source before relying on a report.
 
 ### Command Line Interface
 

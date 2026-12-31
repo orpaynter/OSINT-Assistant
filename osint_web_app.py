@@ -548,6 +548,24 @@ APP_HTML = """
         .dark .text-blue-500 {
             color: #60a5fa !important;
         }
+
+        /* Fixed colors so the warning stays readable in both themes */
+        .simulated-notice {
+            padding: 1rem;
+            border-left: 4px solid #b45309;
+            border-radius: 0 0.5rem 0.5rem 0;
+            background-color: #fef3c7;
+            color: #78350f;
+        }
+
+        .simulated-badge {
+            padding: 0.125rem 0.5rem;
+            border: 1px solid #b45309;
+            border-radius: 9999px;
+            background-color: #fef3c7;
+            color: #78350f;
+            font-weight: 600;
+        }
     </style>
 </head>
 <body class="min-h-screen flex flex-col dark">
@@ -702,6 +720,19 @@ APP_HTML = """
         
         <!-- Results -->
         {% if results %}
+        {% if results.contains_simulated_data %}
+        <div class="simulated-notice mt-8" role="alert">
+            {% if results.collected_data | selectattr('simulated') | list %}
+            <strong>Some of these results are not real.</strong>
+            The AI service did not return usable data, so the items marked "Simulated" were made up
+            as placeholders. Do not use them as findings.
+            {% else %}
+            <strong>Some of the analysis is not real.</strong>
+            The search worked, but the AI service could not analyze the items marked "Simulated analysis".
+            Their credibility, sentiment, dates, entities and connections were made up.
+            {% endif %}
+        </div>
+        {% endif %}
         <div class="mt-8 grid grid-cols-1 lg:grid-cols-3 gap-6">
             <!-- Search Results List -->
             <div class="lg:col-span-1">
@@ -727,6 +758,11 @@ APP_HTML = """
                                     <span class="badge badge-blue">
                                         {{ result.source_type }}
                                     </span>
+                                    {% if result.simulated %}
+                                    <span class="simulated-badge">Simulated</span>
+                                    {% elif results.analysis_results.get(result.url, {}).get('simulated') %}
+                                    <span class="simulated-badge">Simulated analysis</span>
+                                    {% endif %}
                                     <span class="text-gray-500 dark:text-gray-400 flex items-center">
                                         <i class="ri-time-line mr-1"></i>
                                         {{ result.timestamp }}
@@ -772,6 +808,23 @@ APP_HTML = """
                     </div>
                     
                     <div class="p-6">
+                        {% if selected_result.simulated %}
+                        <div class="simulated-notice mb-6" role="alert">
+                            <strong>Simulated result.</strong>
+                            This source and its analysis were made up. The link may not lead to a real page.
+                        </div>
+                        {% elif selected_analysis.simulated %}
+                        <div class="simulated-notice mb-6" role="alert">
+                            <strong>Simulated analysis.</strong>
+                            The credibility, sentiment, dates, entities and connections below were made up.
+                        </div>
+                        {% elif selected_analysis.placeholder_fields %}
+                        <div class="simulated-notice mb-6" role="alert">
+                            <strong>Incomplete analysis.</strong>
+                            The AI service did not fully provide: {{ selected_analysis.placeholder_fields | join(', ') | replace('_', ' ') }}.
+                            Values shown for these include placeholders, not findings.
+                        </div>
+                        {% endif %}
                         <div class="grid grid-cols-1 md:grid-cols-2 gap-6 mb-6">
                             <div class="info-panel p-5 rounded-lg">
                                 <div class="flex items-center mb-3">
@@ -1174,7 +1227,8 @@ def search():
                 "query": query,
                 "results_requested": num_results,
                 "results_found": len(assistant.collected_data)
-            }
+            },
+            "contains_simulated_data": assistant.contains_simulated_data
         }
         
         # Store in session
@@ -1268,7 +1322,8 @@ def api_search():
                 "query": query,
                 "results_requested": num_results,
                 "results_found": len(assistant.collected_data)
-            }
+            },
+            "contains_simulated_data": assistant.contains_simulated_data
         }
         
         return jsonify(report)

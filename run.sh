@@ -2,7 +2,13 @@
 
 # Check if Python is installed
 if ! command -v python &> /dev/null; then
-    echo "Python is required but not installed. Please install Python 3.8+ and try again."
+    echo "Python is required but not installed. Please install Python 3.11+ and try again."
+    exit 1
+fi
+
+# Check that Python is new enough
+if ! python -c "import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)"; then
+    echo "Python 3.11 or newer is required. Your version is: $(python --version 2>&1)"
     exit 1
 fi
 

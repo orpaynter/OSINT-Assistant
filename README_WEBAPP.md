@@ -22,7 +22,7 @@ This repository contains both the OSINT Assistant core functionality and a web a
 
 ### Prerequisites
 
-- Python 3.8+
+- Python 3.11+
 - Node.js 14+ and npm
 - pip package manager
 
